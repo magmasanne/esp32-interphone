@@ -17,6 +17,17 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(content);
     });
+  } else if (req.url === "/manifest.json") {
+    const manifestPath = path.join(__dirname, "manifest.json");
+    fs.readFile(manifestPath, (err, content) => {
+      if (err) {
+        res.writeHead(404);
+        res.end("Manifest introuvable");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/manifest+json; charset=utf-8" });
+      res.end(content);
+    });
   } else {
     res.writeHead(404);
     res.end("Not found");
