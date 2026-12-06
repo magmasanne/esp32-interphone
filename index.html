@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interphone Direct</title>
+  <style>
+    body { font-family: sans-serif; background: #121212; color: #fff; text-align: center; padding: 24px; }
+    button { font-size: 18px; padding: 16px 24px; margin: 10px; border: none; border-radius: 10px; cursor: pointer; }
+    #btnConnect { background: #2e7d32; color: #fff; }
+    #btnTalk { background: #1565c0; color: #fff; }
+    #btnTalk.active { background: #c62828; }
+    #status { margin-top: 16px; color: #bbb; }
+  </style>
+</head>
+<body>
+  <h2>Interphone Visiteur</h2>
+  <div>
+    <button id="btnConnect">1. Écouter en direct</button>
+    <button id="btnTalk" disabled>2. Maintenir pour parler</button>
+  </div>
+  <div id="status">Déconnecté</div>
+
+  <script>
+    const SAMPLE_RATE = 16000;
+    let ws = null;
+    let audioCtx = null;
+    let nextPlayTime = 0;
+    let micStream = null;
+    let micProcessor = null;
+    let isTalking = false;
+
+    const statusEl = document.getElementById("status");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnTalk = document.getElementById("btnTalk");
+
+    function setStatus(txt) {
+      statusEl.textContent = txt;
+    }
+
+    function playPcm16Mono(arrayBuffer) {
+      if (!audioCtx) return;
+      const int16 = new Int16Array(arrayBuffer);
+      if (int16.length === 0) return;
+
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) {
+        float32[i] = int16[i] / 32768.0;
+      }
+
+      const buffer = audioCtx.createBuffer(1, float32.length, SAMPLE_RATE);
+      buffer.copyToChannel(float32, 0);
+
+      const src = audioCtx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(audioCtx.destination);
+
+      const now = audioCtx.currentTime;
+      if (nextPlayTime < now) nextPlayTime = now + 0.03;
+      src.start(nextPlayTime);
+      nextPlayTime += buffer.duration;
+    }
+
+    async function startMic() {
+      if (micStream) return;
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true
+        }
+      });
+      const src = audioCtx.createMediaStreamSource(micStream);
+      micProcessor = audioCtx.createScriptProcessor(2048, 1, 1);
+
+      micProcessor.onaudioprocess = (e) => {
+        if (!isTalking || !ws || ws.readyState !== WebSocket.OPEN) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const ratio = audioCtx.sampleRate / SAMPLE_RATE;
+        const outLen = Math.floor(input.length / ratio);
+        const pcm16 = new Int16Array(outLen);
+        for (let i = 0; i < outLen; i++) {
+          const s = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+          pcm16[i] = s < 0 ? s * 32768 : s * 32767;
+        }
+        ws.send(pcm16.buffer);
+      };
+
+      src.connect(micProcessor);
+      micProcessor.connect(audioCtx.destination);
+    }
+
+    btnConnect.addEventListener("click", async () => {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.resume();
+      nextPlayTime = audioCtx.currentTime;
+
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/audio?role=phone`);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = async () => {
+        setStatus("Connecté en direct — écoute active");
+        btnTalk.disabled = false;
+        try {
+          await startMic();
+        } catch (err) {
+          setStatus("Connecté (micro non autorisé : " + err.message + ")");
+        }
+      };
+
+      ws.onmessage = (event) => {
+        if (event.data instanceof ArrayBuffer) {
+          playPcm16Mono(event.data);
+        }
+      };
+
+      ws.onclose = () => {
+        setStatus("Déconnecté");
+        btnTalk.disabled = true;
+      };
+    });
+
+    function setTalkState(active) {
+      isTalking = active;
+      btnTalk.classList.toggle("active", active);
+      btnTalk.textContent = active ? "Parole en cours..." : "2. Maintenir pour parler";
+    }
+
+    btnTalk.addEventListener("pointerdown", () => { if (!btnTalk.disabled) setTalkState(true); });
+    btnTalk.addEventListener("pointerup", () => setTalkState(false));
+    btnTalk.addEventListener("pointercancel", () => setTalk
