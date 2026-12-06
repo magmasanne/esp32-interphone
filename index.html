@@ -9,7 +9,7 @@
     button { font-size: 18px; padding: 16px 24px; margin: 10px; border: none; border-radius: 10px; cursor: pointer; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     #btnConnect { background: #2e7d32; color: #fff; }
-    #btnTalk { background: #1565c0; color: #fff; }
+    #btnTalk { background: #1565c0; color: #fff; touch-action: none; user-select: none; }
     #btnTalk.active { background: #c62828; }
     #btnOpen { background: #ef6c00; color: #fff; }
     #btnClose { background: #455a64; color: #fff; }
@@ -35,6 +35,7 @@
     let nextPlayTime = 0;
     let micStream = null;
     let micProcessor = null;
+    let silentGain = null;
     let isTalking = false;
 
     const statusEl = document.getElementById("status");
@@ -92,6 +93,8 @@
       });
       const src = audioCtx.createMediaStreamSource(micStream);
       micProcessor = audioCtx.createScriptProcessor(2048, 1, 1);
+      silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
 
       micProcessor.onaudioprocess = (e) => {
         if (!isTalking || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -107,13 +110,21 @@
       };
 
       src.connect(micProcessor);
-      micProcessor.connect(audioCtx.destination);
+      micProcessor.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
     }
 
     btnConnect.addEventListener("click", async () => {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
       await audioCtx.resume();
       nextPlayTime = audioCtx.currentTime;
+
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.onclose = null;
+        ws.close();
+      }
 
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/audio?role=phone`);
@@ -153,6 +164,7 @@
     btnTalk.addEventListener("pointerdown", () => { if (!btnTalk.disabled) setTalkState(true); });
     btnTalk.addEventListener("pointerup", () => setTalkState(false));
     btnTalk.addEventListener("pointercancel", () => setTalkState(false));
+    btnTalk.addEventListener("pointerleave", () => setTalkState(false));
 
     btnOpen.addEventListener("click", () => {
       sendCommand("OPEN");
