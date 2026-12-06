@@ -7,17 +7,24 @@
   <style>
     body { font-family: sans-serif; background: #121212; color: #fff; text-align: center; padding: 24px; }
     button { font-size: 18px; padding: 16px 24px; margin: 10px; border: none; border-radius: 10px; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     #btnConnect { background: #2e7d32; color: #fff; }
     #btnTalk { background: #1565c0; color: #fff; }
     #btnTalk.active { background: #c62828; }
+    #btnOpen { background: #ef6c00; color: #fff; }
+    #btnClose { background: #455a64; color: #fff; }
     #status { margin-top: 16px; color: #bbb; }
   </style>
 </head>
 <body>
   <h2>Interphone Visiteur</h2>
   <div>
-    <button id="btnConnect">1. Écouter en direct</button>
-    <button id="btnTalk" disabled>2. Maintenir pour parler</button>
+    <button id="btnConnect" type="button">1. Écouter en direct</button>
+    <button id="btnTalk" type="button" disabled>2. Maintenir pour parler</button>
+  </div>
+  <div>
+    <button id="btnOpen" type="button" disabled>OPEN (3s)</button>
+    <button id="btnClose" type="button" disabled>CLOSE</button>
   </div>
   <div id="status">Déconnecté</div>
 
@@ -33,9 +40,22 @@
     const statusEl = document.getElementById("status");
     const btnConnect = document.getElementById("btnConnect");
     const btnTalk = document.getElementById("btnTalk");
+    const btnOpen = document.getElementById("btnOpen");
+    const btnClose = document.getElementById("btnClose");
 
     function setStatus(txt) {
       statusEl.textContent = txt;
+    }
+
+    function setRelayButtonsEnabled(enabled) {
+      btnOpen.disabled = !enabled;
+      btnClose.disabled = !enabled;
+    }
+
+    function sendCommand(cmd) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(cmd);
+      }
     }
 
     function playPcm16Mono(arrayBuffer) {
@@ -102,6 +122,7 @@
       ws.onopen = async () => {
         setStatus("Connecté en direct — écoute active");
         btnTalk.disabled = false;
+        setRelayButtonsEnabled(true);
         try {
           await startMic();
         } catch (err) {
@@ -118,6 +139,8 @@
       ws.onclose = () => {
         setStatus("Déconnecté");
         btnTalk.disabled = true;
+        setRelayButtonsEnabled(false);
+        setTalkState(false);
       };
     });
 
@@ -129,4 +152,17 @@
 
     btnTalk.addEventListener("pointerdown", () => { if (!btnTalk.disabled) setTalkState(true); });
     btnTalk.addEventListener("pointerup", () => setTalkState(false));
-    btnTalk.addEventListener("pointercancel", () => setTalk
+    btnTalk.addEventListener("pointercancel", () => setTalkState(false));
+
+    btnOpen.addEventListener("click", () => {
+      sendCommand("OPEN");
+      setStatus("Commande OPEN envoyée (3s)");
+    });
+
+    btnClose.addEventListener("click", () => {
+      sendCommand("CLOSE");
+      setStatus("Commande CLOSE envoyée");
+    });
+  </script>
+</body>
+</html>
