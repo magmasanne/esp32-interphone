@@ -59,28 +59,31 @@
       }
     }
 
-    function playPcm16Mono(arrayBuffer) {
-      if (!audioCtx) return;
-      const int16 = new Int16Array(arrayBuffer);
-      if (int16.length === 0) return;
+function playPcm16Mono(arrayBuffer) {
+  if (!audioCtx) return;
+  const int16 = new Int16Array(arrayBuffer);
+  if (int16.length === 0) return;
 
-      const float32 = new Float32Array(int16.length);
-      for (let i = 0; i < int16.length; i++) {
-        float32[i] = int16[i] / 32768.0;
-      }
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) {
+    float32[i] = int16[i] / 32768.0;
+  }
 
-      const buffer = audioCtx.createBuffer(1, float32.length, SAMPLE_RATE);
-      buffer.copyToChannel(float32, 0);
+  const buffer = audioCtx.createBuffer(1, float32.length, SAMPLE_RATE);
+  buffer.copyToChannel(float32, 0);
 
-      const src = audioCtx.createBufferSource();
-      src.buffer = buffer;
-      src.connect(audioCtx.destination);
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+  src.connect(audioCtx.destination);
 
-      const now = audioCtx.currentTime;
-      if (nextPlayTime < now) nextPlayTime = now + 0.03;
-      src.start(nextPlayTime);
-      nextPlayTime += buffer.duration;
-    }
+  const now = audioCtx.currentTime;
+  // Si retard trop grand (> 150 ms) ou en avance, on recale avec une marge de 60 ms
+  if (nextPlayTime < now || nextPlayTime - now > 0.15) {
+    nextPlayTime = now + 0.06;
+  }
+  src.start(nextPlayTime);
+  nextPlayTime += buffer.duration;
+}
 
     async function startMic() {
       if (micStream) return;
