@@ -42,8 +42,13 @@ wss.on("connection", (ws, req) => {
   console.log("Client connecté :", clientType);
 
   ws.on("message", (data, isBinary) => {
+    const targetType = clientType === "esp32" ? "phone" : "esp32";
     wss.clients.forEach((client) => {
-      if (client !== ws && client.readyState === WebSocket.OPEN) {
+      if (
+        client !== ws &&
+        client.clientType === targetType &&
+        client.readyState === WebSocket.OPEN
+      ) {
         client.send(data, { binary: isBinary });
       }
     });
