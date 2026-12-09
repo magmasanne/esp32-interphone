@@ -9,6 +9,7 @@
     button { font-size: 18px; padding: 16px 24px; margin: 10px; border: none; border-radius: 10px; cursor: pointer; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     #btnConnect { background: #2e7d32; color: #fff; }
+    #btnDisconnect { background: #b71c1c; color: #fff; }
     #btnTalk { background: #1565c0; color: #fff; touch-action: none; user-select: none; }
     #btnTalk.active { background: #c62828; }
     #btnOpen { background: #ef6c00; color: #fff; }
@@ -20,6 +21,9 @@
   <h2>Interphone Visiteur</h2>
   <div>
     <button id="btnConnect" type="button">1. Écouter en direct</button>
+    <button id="btnDisconnect" type="button" disabled>Déconnexion</button>
+  </div>
+  <div>
     <button id="btnTalk" type="button" disabled>2. Maintenir pour parler</button>
   </div>
   <div>
@@ -34,12 +38,14 @@
     let audioCtx = null;
     let nextPlayTime = 0;
     let micStream = null;
+    let micSource = null;
     let micProcessor = null;
     let silentGain = null;
     let isTalking = false;
 
     const statusEl = document.getElementById("status");
     const btnConnect = document.getElementById("btnConnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
     const btnTalk = document.getElementById("btnTalk");
     const btnOpen = document.getElementById("btnOpen");
     const btnClose = document.getElementById("btnClose");
@@ -53,37 +59,43 @@
       btnClose.disabled = !enabled;
     }
 
+    function setTalkState(active) {
+      isTalking = active;
+      btnTalk.classList.toggle("active", active);
+      btnTalk.textContent = active ? "Parole en cours..." : "2. Maintenir pour parler";
+    }
+
     function sendCommand(cmd) {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(cmd);
       }
     }
 
-function playPcm16Mono(arrayBuffer) {
-  if (!audioCtx) return;
-  const int16 = new Int16Array(arrayBuffer);
-  if (int16.length === 0) return;
+    function playPcm16Mono(arrayBuffer) {
+      if (!audioCtx || audioCtx.state === "closed") return;
+      const int16 = new Int16Array(arrayBuffer);
+      if (int16.length === 0) return;
 
-  const float32 = new Float32Array(int16.length);
-  for (let i = 0; i < int16.length; i++) {
-    float32[i] = int16[i] / 32768.0;
-  }
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) {
+        float32[i] = int16[i] / 32768.0;
+      }
 
-  const buffer = audioCtx.createBuffer(1, float32.length, SAMPLE_RATE);
-  buffer.copyToChannel(float32, 0);
+      const buffer = audioCtx.createBuffer(1, float32.length, SAMPLE_RATE);
+      buffer.copyToChannel(float32, 0);
 
-  const src = audioCtx.createBufferSource();
-  src.buffer = buffer;
-  src.connect(audioCtx.destination);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(audioCtx.destination);
 
-  const now = audioCtx.currentTime;
-  // Si retard trop grand (> 150 ms) ou en avance, on recale avec une marge de 60 ms
-  if (nextPlayTime < now || nextPlayTime - now > 0.15) {
-    nextPlayTime = now + 0.06;
-  }
-  src.start(nextPlayTime);
-  nextPlayTime += buffer.duration;
-}
+      const now = audioCtx.currentTime;
+      // Si retard trop grand (> 150 ms) ou en avance, on recale avec une marge de 60 ms
+      if (nextPlayTime < now || nextPlayTime - now > 0.15) {
+        nextPlayTime = now + 0.06;
+      }
+      src.start(nextPlayTime);
+      nextPlayTime += buffer.duration;
+    }
 
     async function startMic() {
       if (micStream) return;
@@ -94,7 +106,7 @@ function playPcm16Mono(arrayBuffer) {
           noiseSuppression: true
         }
       });
-      const src = audioCtx.createMediaStreamSource(micStream);
+      micSource = audioCtx.createMediaStreamSource(micStream);
       micProcessor = audioCtx.createScriptProcessor(2048, 1, 1);
       silentGain = audioCtx.createGain();
       silentGain.gain.value = 0;
@@ -112,22 +124,76 @@ function playPcm16Mono(arrayBuffer) {
         ws.send(pcm16.buffer);
       };
 
-      src.connect(micProcessor);
+      micSource.connect(micProcessor);
       micProcessor.connect(silentGain);
       silentGain.connect(audioCtx.destination);
+    }
+
+    function stopMic() {
+      setTalkState(false);
+
+      if (micProcessor) {
+        micProcessor.onaudioprocess = null;
+        micProcessor.disconnect();
+        micProcessor = null;
+      }
+      if (micSource) {
+        micSource.disconnect();
+        micSource = null;
+      }
+      if (silentGain) {
+        silentGain.disconnect();
+        silentGain = null;
+      }
+      if (micStream) {
+        micStream.getTracks().forEach(track => track.stop());
+        micStream = null;
+      }
+    }
+
+    function disconnectSession(statusText = "Déconnecté") {
+      stopMic();
+
+      if (ws) {
+        const currentWs = ws;
+        ws = null;
+        currentWs.onopen = null;
+        currentWs.onmessage = null;
+        currentWs.onerror = null;
+        currentWs.onclose = null;
+        if (currentWs.readyState === WebSocket.OPEN || currentWs.readyState === WebSocket.CONNECTING) {
+          currentWs.close(1000, "Déconnexion manuelle");
+        }
+      }
+
+      if (audioCtx && audioCtx.state === "running") {
+        audioCtx.suspend().catch(() => {});
+      }
+      nextPlayTime = 0;
+
+      btnConnect.disabled = false;
+      btnDisconnect.disabled = true;
+      btnTalk.disabled = true;
+      setRelayButtonsEnabled(false);
+      setStatus(statusText);
     }
 
     btnConnect.addEventListener("click", async () => {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       }
-      await audioCtx.resume();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
       nextPlayTime = audioCtx.currentTime;
 
-      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-        ws.onclose = null;
-        ws.close();
+      if (ws) {
+        disconnectSession("Connexion en cours...");
       }
+
+      btnConnect.disabled = true;
+      btnDisconnect.disabled = false;
+      setStatus("Connexion...");
 
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/audio?role=phone`);
@@ -151,18 +217,13 @@ function playPcm16Mono(arrayBuffer) {
       };
 
       ws.onclose = () => {
-        setStatus("Déconnecté");
-        btnTalk.disabled = true;
-        setRelayButtonsEnabled(false);
-        setTalkState(false);
+        disconnectSession("Déconnecté");
       };
     });
 
-    function setTalkState(active) {
-      isTalking = active;
-      btnTalk.classList.toggle("active", active);
-      btnTalk.textContent = active ? "Parole en cours..." : "2. Maintenir pour parler";
-    }
+    btnDisconnect.addEventListener("click", () => {
+      disconnectSession("Déconnecté");
+    });
 
     btnTalk.addEventListener("pointerdown", () => { if (!btnTalk.disabled) setTalkState(true); });
     btnTalk.addEventListener("pointerup", () => setTalkState(false));
