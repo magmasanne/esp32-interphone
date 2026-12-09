@@ -89,7 +89,6 @@
       src.connect(audioCtx.destination);
 
       const now = audioCtx.currentTime;
-      // Si retard trop grand (> 150 ms) ou en avance, on recale avec une marge de 60 ms
       if (nextPlayTime < now || nextPlayTime - now > 0.15) {
         nextPlayTime = now + 0.06;
       }
@@ -152,6 +151,7 @@
     }
 
     function disconnectSession(statusText = "Déconnecté") {
+      sendCommand("LISTEN_OFF");
       stopMic();
 
       if (ws) {
@@ -200,6 +200,7 @@
       ws.binaryType = "arraybuffer";
 
       ws.onopen = async () => {
+        sendCommand("LISTEN_ON");
         setStatus("Connecté en direct — écoute active");
         btnTalk.disabled = false;
         setRelayButtonsEnabled(true);
